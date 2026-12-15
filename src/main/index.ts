@@ -1,5 +1,14 @@
-import { join } from 'node:path'
+import { mkdirSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow } from 'electron'
+import { connectVaultIpc } from './vault-ipc'
+
+const profilePath = app.commandLine.getSwitchValue('user-data-dir')
+if (isAbsolute(profilePath)) {
+  mkdirSync(profilePath, { recursive: true })
+  app.setPath('userData', profilePath)
+}
 
 async function createWindow(): Promise<void> {
   const window = new BrowserWindow({
@@ -18,11 +27,21 @@ async function createWindow(): Promise<void> {
   window.webContents.on('will-navigate', (event) => event.preventDefault())
   window.once('ready-to-show', () => window.show())
 
-  const developmentUrl = process.env.ELECTRON_RENDERER_URL
-  if (!app.isPackaged && developmentUrl) {
+  const rendererPath = join(__dirname, '../renderer/index.html')
+  const developmentUrl = !app.isPackaged
+    ? process.env.ELECTRON_RENDERER_URL
+    : undefined
+  connectVaultIpc(
+    window,
+    developmentUrl
+      ? new URL(developmentUrl).href
+      : pathToFileURL(rendererPath).href,
+    join(app.getPath('userData'), 'vault', 'last-vault.json'),
+  )
+  if (developmentUrl) {
     await window.loadURL(developmentUrl)
   } else {
-    await window.loadFile(join(__dirname, '../renderer/index.html'))
+    await window.loadFile(rendererPath)
   }
 }
 

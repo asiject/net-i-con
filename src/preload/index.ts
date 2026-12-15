@@ -1,2 +1,20 @@
-// The vault bridge will be registered when the Electron file adapter is implemented.
-export {}
+import { contextBridge, ipcRenderer } from 'electron'
+import { vaultChannels, type DesktopVaultBridge } from '../shared/vault-ipc'
+
+const vault: DesktopVaultBridge = {
+  pickFolder: () => ipcRenderer.invoke(vaultChannels.pick),
+  restoreFolder: () => ipcRenderer.invoke(vaultChannels.restore),
+  readFiles: () => ipcRenderer.invoke(vaultChannels.read),
+  readPromptFiles: () => ipcRenderer.invoke(vaultChannels.readPrompts),
+  writeFile: (path, content) =>
+    ipcRenderer.invoke(vaultChannels.write, path, content),
+  subscribeToChanges(listener) {
+    const notify = () => listener()
+    ipcRenderer.on(vaultChannels.changed, notify)
+    return () => {
+      ipcRenderer.removeListener(vaultChannels.changed, notify)
+    }
+  },
+}
+
+contextBridge.exposeInMainWorld('electronVault', vault)

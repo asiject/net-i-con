@@ -12,6 +12,7 @@ export interface VaultSource {
   pickFolder(): Promise<VaultFolder | null>
   restoreFolder?(): Promise<VaultFolder | null>
   readFiles(): Promise<readonly VaultFile[]>
+  readPromptFiles?(): Promise<readonly VaultFile[]>
   writeFile(relativePath: string, content: string): Promise<void>
   subscribeToChanges?(listener: () => void): () => void
 }

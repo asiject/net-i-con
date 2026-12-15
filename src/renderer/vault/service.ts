@@ -1,0 +1,209 @@
+import {
+  inspectVault,
+  isPotentialCardFile,
+  isObject,
+} from '../../domain/card-files'
+import { localDate } from '../../domain/dates'
+import { InvalidSave, prepareSave } from '../../domain/vault-writes'
+import { getCalendarMonth } from '../../domain/vault-calendar'
+import { readPromptList } from '../../domain/vault-prompts'
+import {
+  getBriefing,
+  getCardDetail,
+  getOverview,
+  queryPeople,
+} from '../../domain/vault-queries'
+import type { VaultFile, VaultFolder, VaultSource } from '../../shared/vault'
+import type {
+  SaveCommand,
+  SaveResult,
+  VaultService,
+  VaultSnapshot,
+} from './contracts'
+
+function cardContents(files: readonly VaultFile[]): Map<string, string> {
+  return new Map(
+    files
+      .filter(({ path }) => isPotentialCardFile(path))
+      .map(({ path, content }) => [path.replaceAll('\\', '/'), content]),
+  )
+}
+
+async function revision(
+  contents: ReadonlyMap<string, string>,
+): Promise<string> {
+  const ordered = [...contents.keys()]
+    .sort()
+    .map((path) => [path, contents.get(path)])
+  const buffer = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(JSON.stringify(ordered)),
+  )
+  return Array.from(new Uint8Array(buffer), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('')
+}
+
+async function snapshotFor(
+  folder: VaultFolder,
+  files: readonly VaultFile[],
+): Promise<VaultSnapshot> {
+  const { cards, diagnostics } = inspectVault(files)
+  return {
+    ...folder,
+    cards,
+    diagnostics,
+    revision: await revision(cardContents(files)),
+  }
+}
+
+function sameContents(
+  expected: ReadonlyMap<string, string>,
+  actual: ReadonlyMap<string, string>,
+): boolean {
+  return (
+    expected.size === actual.size &&
+    [...expected].every(([path, content]) => actual.get(path) === content)
+  )
+}
+
+function failureReason(error: unknown): 'validation' | 'permission' | 'io' {
+  if (error instanceof InvalidSave) return 'validation'
+  if (
+    isObject(error) &&
+    (error.name === 'NotAllowedError' ||
+      error.name === 'SecurityError' ||
+      error.code === 'EACCES' ||
+      error.code === 'EPERM')
+  ) {
+    return 'permission'
+  }
+  return 'io'
+}
+
+export function createVaultService(source: VaultSource, today = localDate) {
+  let folder: VaultFolder | null = null
+  let tail: Promise<unknown> | undefined
+
+  function activeFolder(folderId: string): VaultFolder {
+    if (!folder || folder.folderId !== folderId)
+      throw new Error('The requested vault is not open.')
+    return folder
+  }
+
+  function inOrder<T>(operation: () => Promise<T>): Promise<T> {
+    const run = async () => operation()
+    const result = tail ? tail.then(run) : run()
+    const finished = result.finally(() => {
+      if (tail === next) tail = undefined
+    })
+    const next = finished.catch(() => undefined)
+    tail = next
+    return finished
+  }
+
+  async function load(
+    selection: Promise<VaultFolder | null>,
+  ): Promise<VaultSnapshot | null> {
+    const chosen = await selection
+    if (!chosen) return null
+    folder = chosen
+    return snapshotFor(chosen, await source.readFiles())
+  }
+
+  async function save(
+    snapshot: VaultSnapshot,
+    command: SaveCommand,
+  ): Promise<SaveResult> {
+    const current = folder
+    const conflict = {
+      status: 'conflict',
+      folderId: snapshot.folderId,
+    } as const
+    if (
+      !current ||
+      snapshot.folderId !== current.folderId ||
+      (command.kind === 'saveSelf' && command.revision !== snapshot.revision)
+    )
+      return conflict
+
+    const appliedPaths: string[] = []
+    let attempted: VaultFile | undefined
+    try {
+      let files = await source.readFiles()
+      const expected = cardContents(files)
+      if (snapshot.revision !== (await revision(expected))) return conflict
+      const plan = prepareSave(files, command, today())
+      if (plan.status === 'needsChoice') return plan
+
+      for (const write of plan.writes) {
+        if (!sameContents(expected, cardContents(await source.readFiles()))) {
+          return appliedPaths.length
+            ? { status: 'failed', reason: 'io', appliedPaths }
+            : conflict
+        }
+        attempted = write
+        await source.writeFile(write.path, write.content)
+        appliedPaths.push(write.path)
+        expected.set(write.path, write.content)
+        attempted = undefined
+      }
+      if (appliedPaths.length) {
+        files = await source.readFiles()
+        if (!sameContents(expected, cardContents(files))) {
+          return { status: 'failed', reason: 'io', appliedPaths }
+        }
+      }
+      return {
+        status: plan.status,
+        cardId: plan.cardId,
+        snapshot: await snapshotFor(current, files),
+      }
+    } catch (error) {
+      // An adapter can report an error after a file has already been persisted.
+      if (attempted) {
+        const actual = await source
+          .readFiles()
+          .then(cardContents)
+          .catch(() => undefined)
+        if (actual?.get(attempted.path) === attempted.content)
+          appliedPaths.push(attempted.path)
+      }
+      return { status: 'failed', reason: failureReason(error), appliedPaths }
+    }
+  }
+
+  return {
+    openVault: () => {
+      // A browser picker must start while the click still has user activation.
+      if (tail) {
+        return Promise.reject(
+          new DOMException(
+            'A vault operation is in progress.',
+            'InvalidStateError',
+          ),
+        )
+      }
+      return inOrder(() => load(source.pickFolder()))
+    },
+    restoreVault: () =>
+      inOrder(() => load(source.restoreFolder?.() ?? Promise.resolve(null))),
+    readVault: (folderId) =>
+      inOrder(async () => {
+        const chosen = activeFolder(folderId)
+        return snapshotFor(chosen, await source.readFiles())
+      }),
+    readPrompts: (folderId) =>
+      inOrder(async () => {
+        activeFolder(folderId)
+        return readPromptList((await source.readPromptFiles?.()) ?? [])
+      }),
+    getOverview,
+    getCardDetail,
+    queryPeople,
+    getBriefing,
+    getCalendarMonth,
+    save: (snapshot, command) => inOrder(() => save(snapshot, command)),
+    subscribeToChanges: source.subscribeToChanges?.bind(source),
+  } satisfies VaultService
+}

@@ -21,7 +21,8 @@ Codex가 초기 빈 화면과 공통 타입을 포함한 기준 커밋을 만든
 |---|---|---|
 | `pickFolder()` | 성공 시 `{ folderId, label }`, 선택 취소 시 `null` | Chromium은 폴더 핸들을 세션에 유지한다. Electron은 폴더 대화상자로 고른 경로를 메인 프로세스에 기억한다. 현재 폴더에서 선택을 취소하면 그 폴더를 유지한다. |
 | `restoreFolder?()` | 시작 시 복원한 `{ folderId, label }` 또는 `null` | Electron 어댑터가 기억한 폴더의 접근 가능 여부를 확인한다. 폴더가 없거나 권한이 없으면 화면에서 다시 고를 수 있다. |
-| `readFiles()` | 열린 볼트의 `{ path, content }[]`. `path`는 볼트 기준 상대 경로다. | 두 플랫폼이 같은 파일 집합을 읽도록 구성한다. Electron은 앱 재실행 시 기억한 폴더를 다시 연다. |
+| `readFiles()` | 열린 볼트의 카드 처리용 `{ path, content }[]`. `path`는 볼트 기준 상대 경로다. | 두 플랫폼이 같은 파일 집합을 읽는다. `prompts/`는 별도 호출로 읽는다. Electron은 앱 재실행 시 기억한 폴더를 다시 연다. |
+| `readPromptFiles?()` | `prompts/` 바로 아래의 마크다운 파일 `{ path, content }[]` | 폴더가 없으면 빈 목록을 반환한다. Chromium과 Electron 모두 사용자가 연 볼트에서 읽는다. |
 | `writeFile(relativePath, content)` | 한 파일을 저장한다. 경로·권한·입출력 실패를 호출자에게 반환한다. | 허용된 볼트의 상대 경로로만 쓴다. 브라우저 파일 어댑터와 Electron 메인 프로세스에 각각 경로 검증을 둔다. |
 | `subscribeToChanges?(listener)` | 파일 변경 알림을 구독하고 해제 함수를 반환한다. | Electron 어댑터가 제공한다. 화면은 알림을 받으면 현재 볼트 캐시를 갱신한다. Chromium은 폴더 재선택과 저장 뒤 다시 읽기를 사용한다. |
 
@@ -36,6 +37,8 @@ Electron의 preload는 폴더 열기, 볼트 읽기·쓰기, 변경 알림에 �
 | `getCardDetail(snapshot, cardId)` | 카드 본문과 필드, 들어오는 링크와 나가는 링크를 반환한다. 해당 카드가 없으면 `null`이다. |
 | `queryPeople(snapshot, query, today)` | `lastYear`, `recent`, `onDate { date }`, `atEvent { eventId }` 중 하나를 받아 명세 순서대로 중복 없는 사람 카드를 반환한다. |
 | `getBriefing(snapshot, personId)` | `{ selfNote, events, followUpStatus }`를 반환한다. `selfNote`는 한 줄 해석 또는 `null`이다. `events`에는 최근 최대 3건의 사건 ID, 제목, 저장 요약(`string` 또는 `null`), 열린 후속 목록을 넣는다. `followUpStatus`는 `open`, `allCompleted`, `missing` 중 하나다. |
+| `readPrompts(folderId)` | 선택한 볼트의 `{ id, title, path, body }[]`를 경로 순으로 반환한다. `body`는 복사용 마크다운 본문 원문이다. 화면은 파일 경로를 목록 키로 사용하고, 사용자가 선택한 항목의 `body`를 복사한다. |
+| `getCalendarMonth(snapshot, month)` | `YYYY-MM`을 받아 날짜별 `{ date, timeCards }[]`를 반환한다. `start`와 `end`를 포함하는 날짜에만 해당 시간 카드를 배치하고, 카드가 없는 날짜에는 빈 목록을 반환한다. |
 | `save(snapshot, command)` | 현재 폴더와 입력을 검증한다. `saved`·`reused`는 결과 카드 ID와 스냅샷을, `needsChoice`는 후보 목록을 반환한다. `conflict`는 다시 읽을 폴더를, `failed`는 오류 사유와 반영된 경로를 반환한다. |
 
 `VaultSnapshot`은 `folderId`, 읽은 파일 버전을 비교하기 위한 `revision`, 유효 카드, 파일 경로별 진단을 담는다. 카드 ID는 볼트 안에서 안정적으로 유지한다. 읽은 카드는 `kind`로 구분하며 공통 필드와 본문, 사람의 별칭·관계, 시간의 시작일·종료일 등 스키마의 종류별 필드를 제공한다. 카드 상세에는 원문을 포함한 전체 본문을 돌려준다. 각 화면에 Markdown 파싱이나 가중치 계산을 중복해서 넣지 않는다.
@@ -81,3 +84,7 @@ Cursor는 저장 완료·재사용 시 결과 카드로 이동하고, 후보 선
 | 품질 명령 | `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run build:win`이 통과하고, 웹 개발 화면과 Windows 설치본에서 위 기본 흐름을 실행할 수 있다. |
 
 첫 완료 이후 iOS·Android는 기존 개발 계획의 별도 단계로 진행한다.
+
+## 5. 진행 상태
+
+2026-12-15 현재 Codex는 1단계 뼈대와 계약을 기준 커밋 `6378007`에 저장했고, 2단계 도메인과 3·4단계 Chromium·Windows Electron 파일 연결을 샘플 볼트로 검증했다. 5단계 프롬프트·월 달력 데이터는 위 서비스 계약에 반영했다. Cursor가 맡은 화면과의 통합은 이 체크아웃에서 검증해야 할 다음 작업이다. [샘플 검증 결과](../fixtures/README.md)
