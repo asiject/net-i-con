@@ -14,6 +14,7 @@ import {
   queryPeople,
 } from '../../domain/vault-queries'
 import type { VaultFile, VaultFolder, VaultSource } from '../../shared/vault'
+import { VaultWriteConflict } from '../../shared/vault'
 import type {
   SaveCommand,
   SaveResult,
@@ -143,7 +144,11 @@ export function createVaultService(source: VaultSource, today = localDate) {
             : conflict
         }
         attempted = write
-        await source.writeFile(write.path, write.content)
+        await source.writeFile(
+          write.path,
+          write.content,
+          expected.get(write.path) ?? null,
+        )
         appliedPaths.push(write.path)
         expected.set(write.path, write.content)
         attempted = undefined
@@ -160,6 +165,11 @@ export function createVaultService(source: VaultSource, today = localDate) {
         snapshot: await snapshotFor(current, files),
       }
     } catch (error) {
+      if (error instanceof VaultWriteConflict) {
+        return appliedPaths.length
+          ? { status: 'failed', reason: 'io', appliedPaths }
+          : conflict
+      }
       // An adapter can report an error after a file has already been persisted.
       if (attempted) {
         const actual = await source

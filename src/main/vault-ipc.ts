@@ -9,6 +9,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron'
 import type { VaultFolder } from '../shared/vault'
+import { VaultWriteConflict } from '../shared/vault'
 import { vaultChannels, type VaultReply } from '../shared/vault-ipc'
 import {
   hasErrorCode,
@@ -111,6 +112,8 @@ export function connectVaultIpc(
           try {
             return { ok: true, value: await operation(...values) }
           } catch (error) {
+            if (error instanceof VaultWriteConflict)
+              return { ok: false, reason: 'conflict' }
             return {
               ok: false,
               reason:
@@ -160,10 +163,16 @@ export function connectVaultIpc(
 
   register(vaultChannels.read, () => openDirectory().readFiles())
   register(vaultChannels.readPrompts, () => openDirectory().readPromptFiles())
-  register(vaultChannels.write, async (path, content) => {
-    if (typeof path !== 'string' || typeof content !== 'string')
+  register(vaultChannels.write, async (path, content, expectedContent) => {
+    if (
+      typeof path !== 'string' ||
+      typeof content !== 'string' ||
+      (expectedContent !== undefined &&
+        expectedContent !== null &&
+        typeof expectedContent !== 'string')
+    )
       throw new VaultAccessError('Invalid write arguments.')
-    await openDirectory().writeFile(path, content)
+    await openDirectory().writeFile(path, content, expectedContent)
   })
 
   window.once('closed', () => {

@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { VaultAccessError, VaultDirectory } from '../src/main/vault-files'
 import { createElectronVaultSource } from '../src/renderer/vault/electron'
 import type { DesktopVaultBridge } from '../src/shared/vault-ipc'
+import { VaultWriteConflict } from '../src/shared/vault'
 
 async function inTemporaryDirectory(
   test: (directory: string) => Promise<void>,
@@ -39,6 +40,22 @@ async function inTemporaryDirectory(
 }
 
 describe('Electron vault filesystem', () => {
+  it('keeps on-disk edits and newly created files when the write precondition is stale', async () => {
+    await inTemporaryDirectory(async (root) => {
+      const path = 'places/place.md'
+      const vault = await VaultDirectory.open(root)
+      await vault.writeFile(path, '외부 최신 문장', null)
+      await expect(
+        vault.writeFile(path, '오래된 초안', '예전 문장'),
+      ).rejects.toBeInstanceOf(VaultWriteConflict)
+      await expect(
+        vault.writeFile(path, '이미 생성된 파일', null),
+      ).rejects.toBeInstanceOf(VaultWriteConflict)
+      expect(await readFile(join(root, path), 'utf8')).toBe('외부 최신 문장')
+      await vault.writeFile(path, '확인된 변경', '외부 최신 문장')
+      expect(await readFile(join(root, path), 'utf8')).toBe('확인된 변경')
+    })
+  })
   it('keeps native card scans separate from optional prompt reads', async () => {
     await inTemporaryDirectory(async (root) => {
       const vault = await VaultDirectory.open(root)
@@ -124,12 +141,10 @@ describe('Electron renderer adapter', () => {
         ok: true,
         value: [{ path: 'self/me.md', content: 'content' }],
       }),
-      readPromptFiles: vi
-        .fn()
-        .mockResolvedValue({
-          ok: true,
-          value: [{ path: 'prompts/briefing.md', content: 'prompt' }],
-        }),
+      readPromptFiles: vi.fn().mockResolvedValue({
+        ok: true,
+        value: [{ path: 'prompts/briefing.md', content: 'prompt' }],
+      }),
       writeFile: vi.fn().mockResolvedValue({ ok: false, reason: 'permission' }),
       subscribeToChanges: vi.fn().mockReturnValue(unsubscribe),
     }

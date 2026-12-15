@@ -11,6 +11,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { normalizeVaultPath } from '../domain/vault-paths'
 import type { VaultFile } from '../shared/vault'
+import { VaultWriteConflict } from '../shared/vault'
 
 export class VaultAccessError extends Error {}
 
@@ -63,6 +64,23 @@ async function checkEntry(
     throw new VaultAccessError('Entry resolves outside its expected location.')
   }
   return entry
+}
+
+async function readCheckedFile(root: string, path: string): Promise<string> {
+  const identity = await checkEntry(root, path, 'file')
+  const file = await open(path, 'r')
+  try {
+    const current = await checkEntry(root, path, 'file')
+    if (
+      !sameFile(identity, current) ||
+      !sameFile(current, await file.stat({ bigint: true }))
+    ) {
+      throw new VaultAccessError('Vault file changed while it was opened.')
+    }
+    return await file.readFile('utf8')
+  } finally {
+    await file.close()
+  }
 }
 
 export async function writeAtomically(
@@ -132,22 +150,10 @@ export class VaultDirectory {
               await readDirectory(absolute, `${path}/`)
             }
           } else if (entry.isFile() && /\.md$/i.test(path)) {
-            const identity = await checkEntry(this.path, absolute, 'file')
-            const file = await open(absolute, 'r')
-            try {
-              const current = await checkEntry(this.path, absolute, 'file')
-              if (
-                !sameFile(identity, current) ||
-                !sameFile(current, await file.stat({ bigint: true }))
-              ) {
-                throw new VaultAccessError(
-                  'Vault file changed while it was opened.',
-                )
-              }
-              files.push({ path, content: await file.readFile('utf8') })
-            } finally {
-              await file.close()
-            }
+            files.push({
+              path,
+              content: await readCheckedFile(this.path, absolute),
+            })
           }
         } catch (error) {
           if (!hasErrorCode(error, 'ENOENT')) throw error
@@ -179,7 +185,11 @@ export class VaultDirectory {
     return files
   }
 
-  async writeFile(relativePath: string, content: string): Promise<void> {
+  async writeFile(
+    relativePath: string,
+    content: string,
+    expectedContent?: string | null,
+  ): Promise<void> {
     const normalized = normalizeVaultPath(relativePath)
     if (!normalized || !/\.md$/i.test(normalized)) {
       throw new VaultAccessError(
@@ -221,7 +231,14 @@ export class VaultDirectory {
       }
     }
     const original = await checkTarget()
+    const checkContent = async (exists: boolean) => {
+      if (expectedContent === undefined) return
+      const actual = exists ? await readCheckedFile(this.path, target) : null
+      if (actual !== expectedContent)
+        throw new VaultWriteConflict('Vault file changed before save.')
+    }
     await sameParent()
+    await checkContent(!!original)
     await writeAtomically(
       target,
       content,
@@ -235,8 +252,9 @@ export class VaultDirectory {
               original.size !== current.size
             : original !== current
         ) {
-          throw new VaultAccessError('Vault file changed during save.')
+          throw new VaultWriteConflict('Vault file changed during save.')
         }
+        await checkContent(!!current)
       },
       sameParent,
     )

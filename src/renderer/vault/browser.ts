@@ -1,5 +1,6 @@
 import { normalizeVaultPath } from '../../domain/vault-paths'
 import type { VaultFile, VaultSource } from '../../shared/vault'
+import { VaultWriteConflict } from '../../shared/vault'
 import { createVaultService } from './service'
 
 type BrowserEntry = BrowserDirectory | FileSystemFileHandle
@@ -92,7 +93,7 @@ export function createBrowserVaultSource(
         ? readMarkdown(directory as BrowserDirectory, 'prompts/', false)
         : []
     },
-    async writeFile(relativePath, content) {
+    async writeFile(relativePath, content, expectedContent) {
       const path = normalizeVaultPath(relativePath)
       if (!path || !/\.md$/i.test(path)) {
         throw new DOMException(
@@ -108,10 +109,34 @@ export function createBrowserVaultSource(
         directory = await directory.getDirectoryHandle(name, { create: true })
       }
 
-      const file = await directory.getFileHandle(filename, { create: true })
+      const readExisting = () =>
+        directory.getFileHandle(filename).catch((error: unknown) => {
+          if (error instanceof DOMException && error.name === 'NotFoundError')
+            return null
+          throw error
+        })
+      const readText = async (handle: FileSystemFileHandle) =>
+        utf8.decode(await (await handle.getFile()).arrayBuffer())
+      const existing =
+        expectedContent === undefined ? null : await readExisting()
+      if (
+        expectedContent !== undefined &&
+        (existing ? await readText(existing) : null) !== expectedContent
+      ) {
+        throw new VaultWriteConflict('The vault file changed before saving.')
+      }
+
+      const file =
+        existing ?? (await directory.getFileHandle(filename, { create: true }))
       const stream = await file.createWritable()
       try {
         await stream.write(content)
+        if (
+          expectedContent !== undefined &&
+          (await readText(file)) !== (expectedContent ?? '')
+        ) {
+          throw new VaultWriteConflict('The vault file changed during saving.')
+        }
         await stream.close()
       } catch (error) {
         await stream.abort().catch(() => undefined)

@@ -1,10 +1,13 @@
 import type { VaultSource } from '../../shared/vault'
+import { VaultWriteConflict } from '../../shared/vault'
 import type { DesktopVaultBridge, VaultReply } from '../../shared/vault-ipc'
 import { createVaultService } from './service'
 
 async function unwrap<T>(result: Promise<VaultReply<T>>): Promise<T> {
   const reply = await result
   if (reply.ok) return reply.value
+  if (reply.reason === 'conflict')
+    throw new VaultWriteConflict('The vault file changed before saving.')
   if (reply.reason === 'permission')
     throw new DOMException('Vault operation was denied.', 'NotAllowedError')
   throw new Error('Unable to access the selected vault.')
@@ -25,7 +28,8 @@ export function createElectronVaultSource(
     restoreFolder: () => unwrap(bridge.restoreFolder()),
     readFiles: () => unwrap(bridge.readFiles()),
     readPromptFiles: () => unwrap(bridge.readPromptFiles()),
-    writeFile: (path, content) => unwrap(bridge.writeFile(path, content)),
+    writeFile: (path, content, expectedContent) =>
+      unwrap(bridge.writeFile(path, content, expectedContent)),
     subscribeToChanges: (listener) => bridge.subscribeToChanges(listener),
   }
 }

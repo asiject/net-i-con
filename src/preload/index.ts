@@ -6,8 +6,8 @@ const vault: DesktopVaultBridge = {
   restoreFolder: () => ipcRenderer.invoke(vaultChannels.restore),
   readFiles: () => ipcRenderer.invoke(vaultChannels.read),
   readPromptFiles: () => ipcRenderer.invoke(vaultChannels.readPrompts),
-  writeFile: (path, content) =>
-    ipcRenderer.invoke(vaultChannels.write, path, content),
+  writeFile: (path, content, expectedContent) =>
+    ipcRenderer.invoke(vaultChannels.write, path, content, expectedContent),
   subscribeToChanges(listener) {
     const notify = () => listener()
     ipcRenderer.on(vaultChannels.changed, notify)

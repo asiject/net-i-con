@@ -8,11 +8,18 @@ export interface VaultFile {
   readonly content: string
 }
 
+export class VaultWriteConflict extends Error {}
+
 export interface VaultSource {
   pickFolder(): Promise<VaultFolder | null>
   restoreFolder?(): Promise<VaultFolder | null>
   readFiles(): Promise<readonly VaultFile[]>
   readPromptFiles?(): Promise<readonly VaultFile[]>
-  writeFile(relativePath: string, content: string): Promise<void>
+  /** An expected value of null requires the file to be absent. */
+  writeFile(
+    relativePath: string,
+    content: string,
+    expectedContent?: string | null,
+  ): Promise<void>
   subscribeToChanges?(listener: () => void): () => void
 }

@@ -11,13 +11,17 @@ export const vaultChannels = {
 
 export type VaultReply<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly reason: 'permission' | 'io' }
+  | { readonly ok: false; readonly reason: 'permission' | 'io' | 'conflict' }
 
 export interface DesktopVaultBridge {
   pickFolder(): Promise<VaultReply<VaultFolder | null>>
   restoreFolder(): Promise<VaultReply<VaultFolder | null>>
   readFiles(): Promise<VaultReply<readonly VaultFile[]>>
   readPromptFiles(): Promise<VaultReply<readonly VaultFile[]>>
-  writeFile(relativePath: string, content: string): Promise<VaultReply<void>>
+  writeFile(
+    relativePath: string,
+    content: string,
+    expectedContent?: string | null,
+  ): Promise<VaultReply<void>>
   subscribeToChanges(listener: () => void): () => void
 }

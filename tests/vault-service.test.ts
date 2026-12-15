@@ -7,6 +7,7 @@ import { normalizeVaultPath } from '../src/domain/vault-paths'
 import { createVaultService } from '../src/renderer/vault/service'
 import type { SaveCommand } from '../src/renderer/vault/contracts'
 import type { VaultSource } from '../src/shared/vault'
+import { VaultWriteConflict } from '../src/shared/vault'
 
 const directory = fileURLToPath(
   new URL('../fixtures/sample-vault/', import.meta.url),
@@ -130,6 +131,25 @@ describe('optional vault data', () => {
     expect(service.getCalendarMonth(snapshot, '2026-13')).toEqual([])
     expect(writes).toEqual([])
   })
+})
+
+it('reports a conflict if an external edit lands after the final service read', async () => {
+  const { service, source, snapshot, files, writes } = await sampleVault()
+  const before = files.get(lunchPath)
+  source.writeFile = async (path, _text, expected) => {
+    expect(path).toBe(lunchPath)
+    expect(expected).toBe(before)
+    files.set(path, `${before}\n외부 수정`)
+    throw new VaultWriteConflict('Changed after reading')
+  }
+  const result = await service.save(snapshot, {
+    kind: 'updateCard',
+    cardId: 'lunch-2026',
+    changes: { kind: 'event', sections: { summary: '이전 초안' } },
+  })
+  expect(result).toEqual({ status: 'conflict', folderId: snapshot.folderId })
+  expect(files.get(lunchPath)).toBe(`${before}\n외부 수정`)
+  expect(writes).toEqual([])
 })
 
 const createDatedEvent: SaveCommand = {

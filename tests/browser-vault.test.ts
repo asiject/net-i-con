@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { VaultWriteConflict } from '../src/shared/vault'
 import {
   createBrowserVaultService,
   createBrowserVaultSource,
@@ -41,6 +42,25 @@ function mockFile(name: string, content = '') {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('Chromium vault adapter', () => {
+  it('rejects stale content and aborts if the disk changes while the stream is open', async () => {
+    const folder = mockDirectory('sample')
+    const { file, stream } = mockFile('card.md', '현재 기록')
+    folder.getFileHandle.mockResolvedValue(file)
+    const source = createBrowserVaultSource(async () => folder.directory)
+    await source.pickFolder()
+    await expect(
+      source.writeFile('card.md', '새 기록', '과거 기록'),
+    ).rejects.toBeInstanceOf(VaultWriteConflict)
+    expect(stream.write).not.toHaveBeenCalled()
+    vi.mocked(file.getFile)
+      .mockResolvedValueOnce(new File(['현재 기록'], 'card.md'))
+      .mockResolvedValueOnce(new File(['외부 수정'], 'card.md'))
+    await expect(
+      source.writeFile('card.md', '새 기록', '현재 기록'),
+    ).rejects.toBeInstanceOf(VaultWriteConflict)
+    expect(stream.abort).toHaveBeenCalledTimes(1)
+    expect(stream.close).not.toHaveBeenCalled()
+  })
   it('picks a writable folder directly from openVault and retains it after cancellation', async () => {
     const folder = mockDirectory('sample')
     const picker = vi
