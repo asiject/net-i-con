@@ -10,7 +10,7 @@ import {
   fieldsToSubmit,
   nothingToSaveMessage,
   unresolvedConflicts,
-  type FieldChoice,
+  type StoredChoice,
   type TextField,
 } from './edit-diff'
 import { splitList } from './format'
@@ -71,7 +71,7 @@ export function buildEditCommand(
   draft: CardDraft,
   cardId: string,
   latest: CardDraft,
-  choices: Readonly<Record<string, FieldChoice | undefined>>,
+  choices: Readonly<Record<string, StoredChoice | undefined>>,
 ): Built {
   if (baseline.kind !== draft.kind || latest.kind !== draft.kind) {
     return { error: '카드 종류가 달라 이 초안을 저장할 수 없습니다.' }

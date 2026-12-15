@@ -2,6 +2,12 @@ import type { CardDraft } from './card-command'
 
 export type FieldChoice = 'draft' | 'latest'
 
+export type StoredChoice = {
+  choice: FieldChoice
+  draft: string
+  latest: string
+}
+
 export type TextField = {
   id: string
   label: string
@@ -76,26 +82,39 @@ export function cardTextFields(
   }))
 }
 
+export function choiceFor(
+  field: TextField,
+  stored: StoredChoice | undefined,
+): FieldChoice | undefined {
+  if (!stored) return undefined
+  if (stored.draft !== field.draft || stored.latest !== field.latest) {
+    return undefined
+  }
+  return stored.choice
+}
+
 export function unresolvedConflicts(
   fields: readonly TextField[],
-  choices: Readonly<Record<string, FieldChoice | undefined>>,
+  choices: Readonly<Record<string, StoredChoice | undefined>>,
 ): TextField[] {
   return fields.filter(
     (field) =>
       fieldDisposition(field) === 'conflict' &&
-      choices[field.id] !== 'draft' &&
-      choices[field.id] !== 'latest',
+      choiceFor(field, choices[field.id]) === undefined,
   )
 }
 
 export function fieldsToSubmit(
   fields: readonly TextField[],
-  choices: Readonly<Record<string, FieldChoice | undefined>>,
+  choices: Readonly<Record<string, StoredChoice | undefined>>,
 ): TextField[] {
   return fields.filter((field) => {
     const disposition = fieldDisposition(field)
     if (disposition === 'submit') return true
-    return disposition === 'conflict' && choices[field.id] === 'draft'
+    return (
+      disposition === 'conflict' &&
+      choiceFor(field, choices[field.id]) === 'draft'
+    )
   })
 }
 

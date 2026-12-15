@@ -1,5 +1,5 @@
-import type { FieldChoice, TextField } from './edit-diff'
-import { fieldDisposition } from './edit-diff'
+import type { FieldChoice, StoredChoice, TextField } from './edit-diff'
+import { choiceFor, fieldDisposition } from './edit-diff'
 
 const display = (value: string) => (value.trim() ? value : '없음')
 
@@ -39,7 +39,7 @@ export const FieldConflictList = ({
   onChoose,
 }: {
   fields: readonly TextField[]
-  choices: Readonly<Record<string, FieldChoice | undefined>>
+  choices: Readonly<Record<string, StoredChoice | undefined>>
   onChoose: (id: string, choice: FieldChoice) => void
 }) => {
   const conflicts = fields.filter(
@@ -50,7 +50,8 @@ export const FieldConflictList = ({
     <div className="flex flex-col gap-3 rounded-md border border-red-200 bg-red-50 p-3">
       <p className="text-sm text-red-950">
         같은 칸을 양쪽에서 고쳤습니다. 저장할 값을 고른 뒤 다시 저장해 주세요.
-        입력은 그대로 둡니다.
+        입력은 그대로 둡니다. 입력한 값이나 다시 읽은 값이 바뀌면 이전 선택은
+        해제됩니다.
       </p>
       {conflicts.map((field) => (
         <fieldset key={field.id} className="flex flex-col gap-2">
@@ -65,7 +66,7 @@ export const FieldConflictList = ({
             <input
               type="radio"
               name={`keep-${field.id}`}
-              checked={choices[field.id] === 'draft'}
+              checked={choiceFor(field, choices[field.id]) === 'draft'}
               onChange={() => onChoose(field.id, 'draft')}
             />
             입력한 값 저장
@@ -74,7 +75,7 @@ export const FieldConflictList = ({
             <input
               type="radio"
               name={`keep-${field.id}`}
-              checked={choices[field.id] === 'latest'}
+              checked={choiceFor(field, choices[field.id]) === 'latest'}
               onChange={() => onChoose(field.id, 'latest')}
             />
             다시 읽은 값 유지

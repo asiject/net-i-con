@@ -9,7 +9,7 @@ import {
   fieldsToSubmit,
   nothingToSaveMessage,
   unresolvedConflicts,
-  type FieldChoice,
+  type StoredChoice,
   type TextField,
 } from './edit-diff'
 import { FieldConflictList, LatestFieldList } from './field-conflict'
@@ -134,7 +134,7 @@ export const SelfReview = ({
   const [targetId, setTargetId] = useState('')
   const [note, setNote] = useState('')
   const [choices, setChoices] = useState<
-    Record<string, FieldChoice | undefined>
+    Record<string, StoredChoice | undefined>
   >({})
   const [formError, setFormError] = useState<string | null>(null)
   const { notice, isSaving, run } = useSaveCommand(onReload, onSaved)
@@ -413,7 +413,12 @@ export const SelfReview = ({
           fields={compared}
           choices={choices}
           onChoose={(id, choice) => {
-            setChoices((current) => ({ ...current, [id]: choice }))
+            const field = compared.find((item) => item.id === id)
+            if (!field) return
+            setChoices((current) => ({
+              ...current,
+              [id]: { choice, draft: field.draft, latest: field.latest },
+            }))
             setFormError(null)
           }}
         />

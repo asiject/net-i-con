@@ -10,7 +10,7 @@ import {
   type CardDraft,
 } from './card-command'
 import { connectionBetween } from './connections'
-import { cardTextFields, type FieldChoice } from './edit-diff'
+import { cardTextFields, type StoredChoice } from './edit-diff'
 import { FieldConflictList, LatestFieldList } from './field-conflict'
 import { kindLabel, kindOrder, linkLabel } from './format'
 import { SaveNotice } from './save-notice'
@@ -97,7 +97,7 @@ export const CardForm = ({
     source ? fromCard(source) : emptyDraft('person'),
   )
   const [choices, setChoices] = useState<
-    Record<string, FieldChoice | undefined>
+    Record<string, StoredChoice | undefined>
   >({})
   const [identity, setIdentity] = useState<CardIdentity | undefined>(undefined)
   const [pendingLink, setPendingLink] = useState('')
@@ -519,7 +519,16 @@ export const CardForm = ({
               fields={compared}
               choices={choices}
               onChoose={(id, choice) => {
-                setChoices((current) => ({ ...current, [id]: choice }))
+                const field = compared.find((item) => item.id === id)
+                if (!field) return
+                setChoices((current) => ({
+                  ...current,
+                  [id]: {
+                    choice,
+                    draft: field.draft,
+                    latest: field.latest,
+                  },
+                }))
                 setFormError(null)
               }}
             />
