@@ -4,8 +4,14 @@ import { sectionText } from '../../domain/markdown'
 import type { CardIdentity } from '../hooks/use-save-command'
 import { useSaveCommand } from '../hooks/use-save-command'
 import type { VaultSnapshot } from '../vault/contracts'
-import { buildCardCommand, type CardDraft } from './card-command'
+import {
+  buildCardCommand,
+  buildEditCommand,
+  type CardDraft,
+} from './card-command'
 import { connectionBetween } from './connections'
+import { cardTextFields, type FieldChoice } from './edit-diff'
+import { FieldConflictList, LatestFieldList } from './field-conflict'
 import { kindLabel, kindOrder, linkLabel } from './format'
 import { SaveNotice } from './save-notice'
 import { Button, Field, Panel, inputClass, textAreaClass } from './ui'
@@ -83,25 +89,60 @@ export const CardForm = ({
     if (!card || card.kind === 'self') return null
     return card
   })
+  const [baseline] = useState<CardDraft>(() =>
+    source ? fromCard(source) : emptyDraft('person'),
+  )
   const [draftId] = useState(() => `draft-${crypto.randomUUID()}`)
   const [draft, setDraft] = useState<CardDraft>(() =>
     source ? fromCard(source) : emptyDraft('person'),
   )
+  const [choices, setChoices] = useState<
+    Record<string, FieldChoice | undefined>
+  >({})
   const [identity, setIdentity] = useState<CardIdentity | undefined>(undefined)
   const [pendingLink, setPendingLink] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
   const { notice, isSaving, run } = useSaveCommand(onReload, onSaved)
 
+  const liveCard =
+    mode.type === 'edit'
+      ? snapshot.cards.find((item) => item.id === mode.cardId)
+      : undefined
+  const latest =
+    liveCard && liveCard.kind !== 'self' ? fromCard(liveCard) : null
+  const compared =
+    mode.type === 'edit' && latest
+      ? cardTextFields(baseline, draft, latest)
+      : []
+
   const submit = (nextIdentity: CardIdentity | undefined) => {
-    if (mode.type === 'edit' && !source) return
-    const built = buildCardCommand(
-      snapshot,
-      draft,
-      nextIdentity,
-      mode.type === 'create'
-        ? { type: 'create', draftId }
-        : { type: 'edit', cardId: source?.id ?? '' },
-    )
+    if (mode.type === 'edit') {
+      if (!source) return
+      if (!latest || liveCard?.kind === 'self') {
+        setFormError(
+          '다시 읽은 볼트에서 이 카드를 찾지 못했습니다. 입력은 그대로입니다.',
+        )
+        return
+      }
+      const built = buildEditCommand(
+        baseline,
+        draft,
+        source.id,
+        latest,
+        choices,
+      )
+      if ('error' in built) {
+        setFormError(built.error)
+        return
+      }
+      setFormError(null)
+      run(snapshot, built.command)
+      return
+    }
+    const built = buildCardCommand(snapshot, draft, nextIdentity, {
+      type: 'create',
+      draftId,
+    })
     if ('error' in built) {
       setFormError(built.error)
       return
@@ -135,7 +176,8 @@ export const CardForm = ({
         {mode.type === 'create' ? '카드 만들기' : '카드 수정'}
       </h2>
       <p className="mt-1 text-sm leading-6 text-stone-600">
-        입력한 칸만 저장합니다. 문장을 따로 해석하지 않습니다.
+        이 화면을 열었을 때의 내용과 다른 칸만 저장합니다. 다시 읽은 다른 칸은
+        파일에 남습니다.
       </p>
       <form
         className="mt-4 flex max-w-2xl flex-col gap-4"
@@ -469,6 +511,19 @@ export const CardForm = ({
               </Button>
             </div>
           </fieldset>
+        ) : null}
+        {mode.type === 'edit' ? (
+          <>
+            <LatestFieldList fields={compared} />
+            <FieldConflictList
+              fields={compared}
+              choices={choices}
+              onChoose={(id, choice) => {
+                setChoices((current) => ({ ...current, [id]: choice }))
+                setFormError(null)
+              }}
+            />
+          </>
         ) : null}
         {identity ? (
           <p className="text-sm">

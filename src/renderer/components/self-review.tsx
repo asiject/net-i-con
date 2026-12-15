@@ -4,6 +4,15 @@ import { safeSectionText, sectionText } from '../../domain/markdown'
 import { useSaveCommand } from '../hooks/use-save-command'
 import type { VaultSnapshot } from '../vault/contracts'
 import { selfLinkType } from './connections'
+import {
+  choiceNeededMessage,
+  fieldsToSubmit,
+  nothingToSaveMessage,
+  unresolvedConflicts,
+  type FieldChoice,
+  type TextField,
+} from './edit-diff'
+import { FieldConflictList, LatestFieldList } from './field-conflict'
 import { kindLabel, splitList } from './format'
 import { SaveNotice } from './save-notice'
 import { Button, Field, Panel, inputClass, textAreaClass } from './ui'
@@ -47,6 +56,60 @@ const sectionFields = [
   ['decisions', '결정 습관'],
 ] as const
 
+function linkId(link: Pick<DraftLink, 'type' | 'to'>): string {
+  return `link:${link.type}:${link.to}`
+}
+
+function linkNote(links: readonly DraftLink[], id: string): string {
+  return links.find((link) => linkId(link) === id)?.note ?? ''
+}
+
+function selfFields(
+  baseline: SelfDraft,
+  draft: SelfDraft,
+  latest: SelfDraft,
+  snapshot: VaultSnapshot,
+): TextField[] {
+  const scalars: TextField[] = [
+    {
+      id: 'title',
+      label: '제목',
+      baseline: baseline.title,
+      draft: draft.title,
+      latest: latest.title,
+    },
+    {
+      id: 'tags',
+      label: '태그',
+      baseline: baseline.tags,
+      draft: draft.tags,
+      latest: latest.tags,
+    },
+    ...sectionFields.map(([id, label]) => ({
+      id,
+      label,
+      baseline: baseline[id],
+      draft: draft[id],
+      latest: latest[id],
+    })),
+  ]
+  const ids = new Set(
+    [...baseline.links, ...draft.links, ...latest.links].map(linkId),
+  )
+  const links = [...ids].map((id) => {
+    const to = id.split(':')[2] ?? ''
+    const target = snapshot.cards.find((card) => card.id === to)
+    return {
+      id,
+      label: `${target?.title ?? to} 해석`,
+      baseline: linkNote(baseline.links, id),
+      draft: linkNote(draft.links, id),
+      latest: linkNote(latest.links, id),
+    }
+  })
+  return [...scalars, ...links]
+}
+
 export const SelfReview = ({
   snapshot,
   onSaved,
@@ -70,8 +133,13 @@ export const SelfReview = ({
   const [draft, setDraft] = useState(() => createDraft(self))
   const [targetId, setTargetId] = useState('')
   const [note, setNote] = useState('')
+  const [choices, setChoices] = useState<
+    Record<string, FieldChoice | undefined>
+  >({})
   const [formError, setFormError] = useState<string | null>(null)
   const { notice, isSaving, run } = useSaveCommand(onReload, onSaved)
+  const latest = createDraft(self)
+  const compared = selfFields(base, draft, latest, snapshot)
 
   const handleAdd = () => {
     const card = snapshot.cards.find((item) => item.id === targetId)
@@ -123,6 +191,20 @@ export const SelfReview = ({
       }
     }
 
+    if (hadSelf && !self) {
+      setFormError(
+        '다시 읽은 볼트에서 나 카드를 찾지 못했습니다. 입력은 그대로입니다.',
+      )
+      return
+    }
+    if (unresolvedConflicts(compared, choices).length > 0) {
+      setFormError(choiceNeededMessage)
+      return
+    }
+    const selected = new Set(
+      fieldsToSubmit(compared, choices).map((field) => field.id),
+    )
+    const creating = !self
     const changes: {
       title?: string
       tags?: string[]
@@ -135,41 +217,41 @@ export const SelfReview = ({
       upsertLinks?: DraftLink[]
       removeLinks?: Array<Pick<DraftLink, 'type' | 'to'>>
     } = {}
-    if (!hadSelf || title !== base.title.trim()) changes.title = title
-    if (!hadSelf || draft.tags !== base.tags)
-      changes.tags = splitList(draft.tags)
+    if (creating || selected.has('title')) changes.title = title
+    if (creating || selected.has('tags')) changes.tags = splitList(draft.tags)
     const sections: NonNullable<(typeof changes)['sections']> = {}
     for (const [key] of sectionFields) {
-      if (!hadSelf || draft[key] !== base[key]) sections[key] = draft[key]
+      if (creating || selected.has(key)) sections[key] = draft[key]
     }
     if (Object.keys(sections).length > 0) changes.sections = sections
 
-    const original = new Map(
-      base.links.map((link) => [`${link.type}\0${link.to}`, link.note]),
-    )
-    const current = new Set(
-      draft.links.map((link) => `${link.type}\0${link.to}`),
-    )
-    const removeLinks = base.links
-      .filter((link) => !current.has(`${link.type}\0${link.to}`))
-      .map(({ type, to }) => ({ type, to }))
     const upsertLinks = draft.links
-      .filter(
-        (link) => original.get(`${link.type}\0${link.to}`) !== link.note.trim(),
-      )
+      .filter((link) => selected.has(linkId(link)))
       .map((link) => ({ type: link.type, to: link.to, note: link.note.trim() }))
+    const removeLinks = base.links
+      .filter(
+        (link) =>
+          selected.has(linkId(link)) &&
+          !draft.links.some(
+            (item) => item.type === link.type && item.to === link.to,
+          ),
+      )
+      .map(({ type, to }) => ({ type, to }))
     if (upsertLinks.length > 0) changes.upsertLinks = upsertLinks
     if (removeLinks.length > 0) changes.removeLinks = removeLinks
 
     if (
-      hadSelf &&
       changes.title === undefined &&
       changes.tags === undefined &&
       changes.sections === undefined &&
       changes.upsertLinks === undefined &&
       changes.removeLinks === undefined
     ) {
-      setFormError('바꾼 내용이 없습니다. 나 카드 파일은 그대로입니다.')
+      setFormError(
+        creating
+          ? '바꾼 내용이 없습니다. 나 카드 파일은 그대로입니다.'
+          : nothingToSaveMessage,
+      )
       return
     }
 
@@ -187,8 +269,9 @@ export const SelfReview = ({
     <Panel>
       <h2 className="text-lg font-semibold">나 카드 확인</h2>
       <p className="mt-1 text-sm leading-6 text-stone-600">
-        아래 내용을 확인한 뒤에만 나 카드 파일을 씁니다. 취소하면 파일은
-        그대로입니다.
+        이 화면을 열었을 때의 내용과 다른 칸만, 확인 버튼을 눌렀을 때
+        저장합니다. 다시 읽은 다른 칸은 파일에 남고, 취소하면 파일을 쓰지
+        않습니다.
       </p>
       <div className="mt-4 flex max-w-2xl flex-col gap-4">
         <Field id="self-title" label="제목">
@@ -325,6 +408,15 @@ export const SelfReview = ({
             ))}
           </ul>
         </section>
+        <LatestFieldList fields={compared} />
+        <FieldConflictList
+          fields={compared}
+          choices={choices}
+          onChoose={(id, choice) => {
+            setChoices((current) => ({ ...current, [id]: choice }))
+            setFormError(null)
+          }}
+        />
         {formError ? (
           <p role="alert" className="text-sm text-red-800">
             {formError}

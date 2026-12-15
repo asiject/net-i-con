@@ -4,6 +4,15 @@ import { safeSectionText } from '../../domain/markdown'
 import type { CardIdentity } from '../hooks/use-save-command'
 import type { SaveCommand, VaultSnapshot } from '../vault/contracts'
 import { connectionBetween } from './connections'
+import {
+  cardTextFields,
+  choiceNeededMessage,
+  fieldsToSubmit,
+  nothingToSaveMessage,
+  unresolvedConflicts,
+  type FieldChoice,
+  type TextField,
+} from './edit-diff'
 import { splitList } from './format'
 
 export type CardDraft = {
@@ -50,12 +59,188 @@ function timeRange(
   return { start, end }
 }
 
+function includedSection(
+  fields: readonly TextField[],
+  id: string,
+): string | undefined {
+  return fields.find((field) => field.id === id)?.draft
+}
+
+export function buildEditCommand(
+  baseline: CardDraft,
+  draft: CardDraft,
+  cardId: string,
+  latest: CardDraft,
+  choices: Readonly<Record<string, FieldChoice | undefined>>,
+): Built {
+  if (baseline.kind !== draft.kind || latest.kind !== draft.kind) {
+    return { error: '카드 종류가 달라 이 초안을 저장할 수 없습니다.' }
+  }
+  const compared = cardTextFields(baseline, draft, latest)
+  if (unresolvedConflicts(compared, choices).length > 0) {
+    return { error: choiceNeededMessage }
+  }
+  const selected = fieldsToSubmit(compared, choices)
+  if (selected.length === 0) return { error: nothingToSaveMessage }
+
+  const titleField = includedSection(selected, 'title')
+  const title = titleField?.trim()
+  if (titleField !== undefined && (!title || /[\r\n]/.test(titleField))) {
+    return { error: '제목을 한 줄로 입력해 주세요.' }
+  }
+  const sectionValues = selected.flatMap((field) =>
+    field.id === 'title' ||
+    field.id === 'tags' ||
+    field.id === 'aliases' ||
+    field.id === 'relationship' ||
+    field.id === 'start' ||
+    field.id === 'end'
+      ? []
+      : [[field.label, field.draft] as [string, string]],
+  )
+  const sectionProblem = sectionError(sectionValues)
+  if (sectionProblem) return { error: sectionProblem }
+
+  const tags = selected.some((field) => field.id === 'tags')
+    ? splitList(draft.tags)
+    : undefined
+  const shared = {
+    ...(title !== undefined ? { title } : {}),
+    ...(tags !== undefined ? { tags } : {}),
+  }
+  const kind = draft.kind
+
+  if (kind === 'time') {
+    const startIncluded = selected.some((field) => field.id === 'start')
+    const endIncluded = selected.some((field) => field.id === 'end')
+    const oneLine = includedSection(selected, 'oneLine')
+    const range =
+      startIncluded || endIncluded
+        ? timeRange(
+            startIncluded ? draft.start : latest.start,
+            endIncluded ? draft.end : latest.end,
+          )
+        : null
+    if (range && 'error' in range) return range
+    return {
+      command: {
+        kind: 'updateCard',
+        cardId,
+        changes: {
+          kind: 'time',
+          ...shared,
+          ...(range && startIncluded ? { start: range.start } : {}),
+          ...(range && endIncluded ? { end: range.end } : {}),
+          ...(oneLine !== undefined ? { sections: { oneLine } } : {}),
+        },
+      },
+    }
+  }
+
+  if (kind === 'person') {
+    const sections = {
+      ...(includedSection(selected, 'oneLine') !== undefined
+        ? { oneLine: includedSection(selected, 'oneLine') }
+        : {}),
+      ...(includedSection(selected, 'traits') !== undefined
+        ? { traits: includedSection(selected, 'traits') }
+        : {}),
+      ...(includedSection(selected, 'history') !== undefined
+        ? { history: includedSection(selected, 'history') }
+        : {}),
+    }
+    return {
+      command: {
+        kind: 'updateCard',
+        cardId,
+        changes: {
+          kind: 'person',
+          ...shared,
+          ...(selected.some((field) => field.id === 'aliases')
+            ? { aliases: splitList(draft.aliases) }
+            : {}),
+          ...(selected.some((field) => field.id === 'relationship')
+            ? { relationship: draft.relationship }
+            : {}),
+          ...(Object.keys(sections).length > 0 ? { sections } : {}),
+        },
+      },
+    }
+  }
+
+  if (kind === 'place') {
+    const sections = {
+      ...(includedSection(selected, 'oneLine') !== undefined
+        ? { oneLine: includedSection(selected, 'oneLine') }
+        : {}),
+      ...(includedSection(selected, 'memo') !== undefined
+        ? { memo: includedSection(selected, 'memo') }
+        : {}),
+    }
+    return {
+      command: {
+        kind: 'updateCard',
+        cardId,
+        changes: {
+          kind: 'place',
+          ...shared,
+          ...(Object.keys(sections).length > 0 ? { sections } : {}),
+        },
+      },
+    }
+  }
+
+  if (kind === 'event') {
+    const sections = {
+      ...(includedSection(selected, 'summary') !== undefined
+        ? { summary: includedSection(selected, 'summary') }
+        : {}),
+      ...(includedSection(selected, 'followUps') !== undefined
+        ? { followUps: includedSection(selected, 'followUps') }
+        : {}),
+    }
+    return {
+      command: {
+        kind: 'updateCard',
+        cardId,
+        changes: {
+          kind: 'event',
+          ...shared,
+          ...(Object.keys(sections).length > 0 ? { sections } : {}),
+        },
+      },
+    }
+  }
+
+  const sections = {
+    ...(includedSection(selected, 'oneLine') !== undefined
+      ? { oneLine: includedSection(selected, 'oneLine') }
+      : {}),
+    ...(includedSection(selected, 'development') !== undefined
+      ? { development: includedSection(selected, 'development') }
+      : {}),
+    ...(includedSection(selected, 'refinement') !== undefined
+      ? { refinement: includedSection(selected, 'refinement') }
+      : {}),
+  }
+  return {
+    command: {
+      kind: 'updateCard',
+      cardId,
+      changes: {
+        kind: 'idea',
+        ...shared,
+        ...(Object.keys(sections).length > 0 ? { sections } : {}),
+      },
+    },
+  }
+}
+
 export function buildCardCommand(
   snapshot: VaultSnapshot,
   draft: CardDraft,
   identity: CardIdentity | undefined,
-  target:
-    { type: 'create'; draftId: string } | { type: 'edit'; cardId: string },
+  target: { type: 'create'; draftId: string },
 ): Built {
   const title = draft.title.trim()
   if (!title || /[\r\n]/.test(draft.title)) {
@@ -97,89 +282,6 @@ export function buildCardCommand(
 
   const range = kind === 'time' ? timeRange(draft.start, draft.end) : null
   if (range && 'error' in range) return range
-
-  if (target.type === 'edit') {
-    if (kind === 'person') {
-      return {
-        command: {
-          kind: 'updateCard',
-          cardId: target.cardId,
-          changes: {
-            kind: 'person',
-            title,
-            tags,
-            aliases: splitList(draft.aliases),
-            relationship: draft.relationship,
-            sections: {
-              oneLine: draft.oneLine,
-              traits: draft.traits,
-              history: draft.history,
-            },
-          },
-        },
-      }
-    }
-    if (kind === 'place') {
-      return {
-        command: {
-          kind: 'updateCard',
-          cardId: target.cardId,
-          changes: {
-            kind: 'place',
-            title,
-            tags,
-            sections: { oneLine: draft.oneLine, memo: draft.memo },
-          },
-        },
-      }
-    }
-    if (kind === 'time' && range && !('error' in range)) {
-      return {
-        command: {
-          kind: 'updateCard',
-          cardId: target.cardId,
-          changes: {
-            kind: 'time',
-            title,
-            tags,
-            start: range.start,
-            end: range.end,
-            sections: { oneLine: draft.oneLine },
-          },
-        },
-      }
-    }
-    if (kind === 'event') {
-      return {
-        command: {
-          kind: 'updateCard',
-          cardId: target.cardId,
-          changes: {
-            kind: 'event',
-            title,
-            tags,
-            sections: { summary: draft.summary, followUps: draft.followUps },
-          },
-        },
-      }
-    }
-    return {
-      command: {
-        kind: 'updateCard',
-        cardId: target.cardId,
-        changes: {
-          kind: 'idea',
-          title,
-          tags,
-          sections: {
-            oneLine: draft.oneLine,
-            development: draft.development,
-            refinement: draft.refinement,
-          },
-        },
-      },
-    }
-  }
 
   if ((kind === 'event' || kind === 'idea') && !draft.original.trim()) {
     return { error: '원문을 입력해 주세요.' }
