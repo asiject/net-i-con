@@ -1,9 +1,10 @@
-import type { VaultFile, VaultFolder } from './vault'
+import type { VaultCardScan, VaultFile, VaultFolder } from './vault'
 
 export const vaultChannels = {
   pick: 'vault:pick-folder',
   restore: 'vault:restore-folder',
   read: 'vault:read-files',
+  scan: 'vault:scan-card-files',
   readPrompts: 'vault:read-prompts',
   write: 'vault:write-file',
   changed: 'vault:changed',
@@ -17,6 +18,7 @@ export interface DesktopVaultBridge {
   pickFolder(): Promise<VaultReply<VaultFolder | null>>
   restoreFolder(): Promise<VaultReply<VaultFolder | null>>
   readFiles(): Promise<VaultReply<readonly VaultFile[]>>
+  scanCardFiles?(): Promise<VaultReply<VaultCardScan>>
   readPromptFiles(): Promise<VaultReply<readonly VaultFile[]>>
   writeFile(
     relativePath: string,

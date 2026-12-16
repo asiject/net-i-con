@@ -1,4 +1,5 @@
 import { normalizeVaultPath } from '../../domain/vault-paths'
+import { scanVaultCards } from '../../domain/vault-scan'
 import type { VaultFile, VaultSource } from '../../shared/vault'
 import { VaultWriteConflict } from '../../shared/vault'
 import { createVaultService } from './service'
@@ -27,21 +28,17 @@ function pickBrowserDirectory(options: Parameters<PickDirectory>[0]) {
 
 const utf8 = new TextDecoder('utf-8', { ignoreBOM: true })
 
-async function readMarkdown(
+async function readPromptFiles(
   directory: BrowserDirectory,
-  prefix = '',
-  recursive = true,
 ): Promise<VaultFile[]> {
   const files: VaultFile[] = []
   for await (const entry of directory.values()) {
-    const path = prefix + entry.name
-    if (normalizeVaultPath(path) !== path) continue
-    if (entry.kind === 'directory') {
-      if (recursive && path.toLowerCase() !== 'prompts') {
-        for (const file of await readMarkdown(entry, `${path}/`))
-          files.push(file)
-      }
-    } else if (/\.md$/i.test(entry.name)) {
+    const path = `prompts/${entry.name}`
+    if (
+      entry.kind === 'file' &&
+      normalizeVaultPath(path) === path &&
+      /\.md$/i.test(path)
+    ) {
       const file = await entry.getFile()
       files.push({ path, content: utf8.decode(await file.arrayBuffer()) })
     }
@@ -63,6 +60,45 @@ export function createBrowserVaultSource(
     return selected
   }
 
+  async function scanCardFiles() {
+    const selectedRoot = root()
+    const ifPresent = async <T>(
+      operation: () => Promise<T>,
+    ): Promise<T | null> => {
+      try {
+        return await operation()
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'NotFoundError')
+          return null
+        throw error
+      }
+    }
+    async function directory(path: string) {
+      let handle: FileSystemDirectoryHandle = selectedRoot
+      for (const segment of path.split('/'))
+        handle = await handle.getDirectoryHandle(segment)
+      return handle as BrowserDirectory
+    }
+    return scanVaultCards({
+      list: (path) =>
+        ifPresent(async () => {
+          const handle = await directory(path)
+          const entries: BrowserEntry[] = []
+          for await (const entry of handle.values()) entries.push(entry)
+          return entries
+        }),
+      read: (path) =>
+        ifPresent(async () => {
+          const split = path.lastIndexOf('/')
+          const handle = await directory(path.slice(0, split))
+          const file = await (
+            await handle.getFileHandle(path.slice(split + 1))
+          ).getFile()
+          return utf8.decode(await file.arrayBuffer())
+        }),
+    })
+  }
+
   return {
     async pickFolder() {
       try {
@@ -79,8 +115,9 @@ export function createBrowserVaultSource(
       }
     },
     async readFiles() {
-      return readMarkdown(root())
+      return (await scanCardFiles()).files
     },
+    scanCardFiles,
     async readPromptFiles() {
       const directory = await root()
         .getDirectoryHandle('prompts')
@@ -89,9 +126,7 @@ export function createBrowserVaultSource(
             return null
           throw error
         })
-      return directory
-        ? readMarkdown(directory as BrowserDirectory, 'prompts/', false)
-        : []
+      return directory ? readPromptFiles(directory as BrowserDirectory) : []
     },
     async writeFile(relativePath, content, expectedContent) {
       const path = normalizeVaultPath(relativePath)

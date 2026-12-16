@@ -7,6 +7,7 @@ import { canStoreCard, isCardFolder, normalizeVaultPath } from './vault-paths'
 
 export interface CardDiagnostic {
   readonly path: string
+  readonly readFailure?: true
   readonly code:
     'invalid-card' | 'wrong-kind-folder' | 'duplicate-id' | 'broken-link'
   readonly cardId?: string

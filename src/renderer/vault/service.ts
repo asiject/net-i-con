@@ -13,7 +13,12 @@ import {
   getOverview,
   queryPeople,
 } from '../../domain/vault-queries'
-import type { VaultFile, VaultFolder, VaultSource } from '../../shared/vault'
+import type {
+  VaultCardScan,
+  VaultFile,
+  VaultFolder,
+  VaultSource,
+} from '../../shared/vault'
 import { VaultWriteConflict } from '../../shared/vault'
 import type {
   SaveCommand,
@@ -47,13 +52,21 @@ async function revision(
 
 async function snapshotFor(
   folder: VaultFolder,
-  files: readonly VaultFile[],
+  { files, unreadablePaths }: VaultCardScan,
 ): Promise<VaultSnapshot> {
   const { cards, diagnostics } = inspectVault(files)
   return {
     ...folder,
     cards,
-    diagnostics,
+    diagnostics: [
+      ...diagnostics,
+      ...unreadablePaths.map((path) => ({
+        path,
+        code: 'invalid-card' as const,
+        readFailure: true as const,
+      })),
+    ],
+    ...(unreadablePaths.length ? { readOnly: true, unreadablePaths } : {}),
     revision: await revision(cardContents(files)),
   }
 }
@@ -86,6 +99,15 @@ export function createVaultService(source: VaultSource, today = localDate) {
   let folder: VaultFolder | null = null
   let tail: Promise<unknown> | undefined
 
+  async function scanCards(): Promise<VaultCardScan> {
+    return (
+      source.scanCardFiles?.() ?? {
+        files: await source.readFiles(),
+        unreadablePaths: [],
+      }
+    )
+  }
+
   function activeFolder(folderId: string): VaultFolder {
     if (!folder || folder.folderId !== folderId)
       throw new Error('The requested vault is not open.')
@@ -109,7 +131,7 @@ export function createVaultService(source: VaultSource, today = localDate) {
     const chosen = await selection
     if (!chosen) return null
     folder = chosen
-    return snapshotFor(chosen, await source.readFiles())
+    return snapshotFor(chosen, await scanCards())
   }
 
   async function save(
@@ -131,14 +153,21 @@ export function createVaultService(source: VaultSource, today = localDate) {
     const appliedPaths: string[] = []
     let attempted: VaultFile | undefined
     try {
-      let files = await source.readFiles()
-      const expected = cardContents(files)
+      if (snapshot.readOnly)
+        return { status: 'failed', reason: 'permission', appliedPaths }
+      let scan = await scanCards()
+      if (scan.unreadablePaths.length)
+        return { status: 'failed', reason: 'permission', appliedPaths }
+      const expected = cardContents(scan.files)
       if (snapshot.revision !== (await revision(expected))) return conflict
-      const plan = prepareSave(files, command, today())
+      const plan = prepareSave(scan.files, command, today())
       if (plan.status === 'needsChoice') return plan
 
       for (const write of plan.writes) {
-        if (!sameContents(expected, cardContents(await source.readFiles()))) {
+        const latest = await scanCards()
+        if (latest.unreadablePaths.length)
+          return { status: 'failed', reason: 'permission', appliedPaths }
+        if (!sameContents(expected, cardContents(latest.files))) {
           return appliedPaths.length
             ? { status: 'failed', reason: 'io', appliedPaths }
             : conflict
@@ -154,15 +183,17 @@ export function createVaultService(source: VaultSource, today = localDate) {
         attempted = undefined
       }
       if (appliedPaths.length) {
-        files = await source.readFiles()
-        if (!sameContents(expected, cardContents(files))) {
+        scan = await scanCards()
+        if (scan.unreadablePaths.length)
+          return { status: 'failed', reason: 'permission', appliedPaths }
+        if (!sameContents(expected, cardContents(scan.files))) {
           return { status: 'failed', reason: 'io', appliedPaths }
         }
       }
       return {
         status: plan.status,
         cardId: plan.cardId,
-        snapshot: await snapshotFor(current, files),
+        snapshot: await snapshotFor(current, scan),
       }
     } catch (error) {
       if (error instanceof VaultWriteConflict) {
@@ -172,9 +203,8 @@ export function createVaultService(source: VaultSource, today = localDate) {
       }
       // An adapter can report an error after a file has already been persisted.
       if (attempted) {
-        const actual = await source
-          .readFiles()
-          .then(cardContents)
+        const actual = await scanCards()
+          .then(({ files }) => cardContents(files))
           .catch(() => undefined)
         if (actual?.get(attempted.path) === attempted.content)
           appliedPaths.push(attempted.path)
@@ -201,7 +231,7 @@ export function createVaultService(source: VaultSource, today = localDate) {
     readVault: (folderId) =>
       inOrder(async () => {
         const chosen = activeFolder(folderId)
-        return snapshotFor(chosen, await source.readFiles())
+        return snapshotFor(chosen, await scanCards())
       }),
     readPrompts: (folderId) =>
       inOrder(async () => {

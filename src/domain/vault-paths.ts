@@ -9,6 +9,8 @@ const folders: Record<CardKind, string> = {
   idea: 'ideas',
 }
 
+export const cardFolders = Object.values(folders)
+
 const reservedName = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i
 
 export function normalizeVaultPath(path: string): string | null {
@@ -27,7 +29,7 @@ export function normalizeVaultPath(path: string): string | null {
 }
 
 export function isCardFolder(path: string): boolean {
-  return Object.values(folders).some((folder) => path.startsWith(`${folder}/`))
+  return cardFolders.some((folder) => path.startsWith(`${folder}/`))
 }
 
 export function canStoreCard(path: string, kind: CardKind): boolean {

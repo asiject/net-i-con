@@ -10,10 +10,16 @@ export interface VaultFile {
 
 export class VaultWriteConflict extends Error {}
 
+export interface VaultCardScan {
+  readonly files: readonly VaultFile[]
+  readonly unreadablePaths: readonly string[]
+}
+
 export interface VaultSource {
   pickFolder(): Promise<VaultFolder | null>
   restoreFolder?(): Promise<VaultFolder | null>
   readFiles(): Promise<readonly VaultFile[]>
+  scanCardFiles?(): Promise<VaultCardScan>
   readPromptFiles?(): Promise<readonly VaultFile[]>
   /** An expected value of null requires the file to be absent. */
   writeFile(

@@ -27,6 +27,9 @@ export function createElectronVaultSource(
     pickFolder: () => unwrap(bridge.pickFolder()),
     restoreFolder: () => unwrap(bridge.restoreFolder()),
     readFiles: () => unwrap(bridge.readFiles()),
+    scanCardFiles: bridge.scanCardFiles
+      ? () => unwrap(bridge.scanCardFiles!())
+      : undefined,
     readPromptFiles: () => unwrap(bridge.readPromptFiles()),
     writeFile: (path, content, expectedContent) =>
       unwrap(bridge.writeFile(path, content, expectedContent)),

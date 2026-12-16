@@ -22,6 +22,8 @@ export interface VaultSnapshot extends VaultFolder {
   readonly revision: string
   readonly cards: readonly Card[]
   readonly diagnostics: readonly CardDiagnostic[]
+  readonly unreadablePaths?: readonly string[]
+  readonly readOnly?: boolean
 }
 
 export interface VaultOverview {

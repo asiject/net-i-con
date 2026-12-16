@@ -72,6 +72,37 @@ describe('Electron vault filesystem', () => {
     })
   })
 
+  it('ignores system junctions but reports unreadable paths inside the card tree', async () => {
+    await inTemporaryDirectory(async (root) => {
+      const selected = join(root, 'selected')
+      const outside = join(root, 'outside')
+      await mkdir(selected)
+      await mkdir(outside)
+      await writeFile(join(outside, 'private.md'), 'outside')
+      const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+      await symlink(
+        outside,
+        join(selected, 'System Volume Information'),
+        linkType,
+      )
+      const vault = await VaultDirectory.open(selected)
+      await vault.writeFile('places/place.md', '카드', null)
+      const files = [{ path: 'places/place.md', content: '카드' }]
+      expect(await vault.scanCardFiles()).toEqual({
+        files,
+        unreadablePaths: [],
+      })
+      await symlink(outside, join(selected, 'times'), linkType)
+      expect(await vault.scanCardFiles()).toEqual({
+        files,
+        unreadablePaths: ['times/'],
+      })
+      expect(await readFile(join(outside, 'private.md'), 'utf8')).toBe(
+        'outside',
+      )
+    })
+  })
+
   it('creates Markdown files inside the selected vault and preserves UTF-8 and line endings', async () => {
     await inTemporaryDirectory(async (root) => {
       const vault = await VaultDirectory.open(root)

@@ -12,14 +12,23 @@ function mockDirectory(
   name: string,
   entries: readonly (Directory | FileSystemFileHandle)[] = [],
 ) {
+  function getEntry(name: string, kind: 'directory' | 'file') {
+    const entry = entries.find((entry) => entry.name === name)
+    if (!entry) throw new DOMException('Missing entry', 'NotFoundError')
+    if (entry.kind !== kind)
+      throw new DOMException('Wrong entry kind', 'TypeMismatchError')
+    return entry
+  }
   const handle = {
     name,
     kind: 'directory',
     async *values() {
       yield* entries
     },
-    getDirectoryHandle: vi.fn(),
-    getFileHandle: vi.fn(),
+    getDirectoryHandle: vi.fn(async (name: string) =>
+      getEntry(name, 'directory'),
+    ),
+    getFileHandle: vi.fn(async (name: string) => getEntry(name, 'file')),
   }
   return { ...handle, directory: handle as unknown as Directory }
 }
@@ -96,6 +105,51 @@ describe('Chromium vault adapter', () => {
     expect(unrelated.file.getFile).not.toHaveBeenCalled()
   })
 
+  it('ignores unrelated system entries and reports unreadable cards without discarding readable cards', async () => {
+    const system = mockDirectory('System Volume Information')
+    const good = mockFile(
+      'place.md',
+      '---\nid: place\nkind: place\ntitle: 장소\nupdated: 2026-12-15\nweight: 0\ntags: []\nlinks: []\n---\n',
+    )
+    const blocked = mockFile('blocked.md')
+    vi.mocked(blocked.file.getFile).mockRejectedValue(
+      new DOMException('Blocked', 'NotReadableError'),
+    )
+    const places = mockDirectory('places', [good.file, blocked.file])
+    const folder = mockDirectory('sample', [system.directory, places.directory])
+    vi.stubGlobal('window', {
+      showDirectoryPicker: async () => folder.directory,
+    })
+
+    const service = createBrowserVaultService()
+    const snapshot = (await service.openVault())!
+    expect(snapshot.cards.map(({ id }) => id)).toEqual(['place'])
+    expect(snapshot).toMatchObject({
+      readOnly: true,
+      unreadablePaths: ['places/blocked.md'],
+      diagnostics: [{ path: 'places/blocked.md', readFailure: true }],
+    })
+    await expect(
+      service.save(snapshot, {
+        kind: 'updateCard',
+        cardId: 'place',
+        changes: { kind: 'place', title: '바뀐 장소' },
+      }),
+    ).resolves.toEqual({
+      status: 'failed',
+      reason: 'permission',
+      appliedPaths: [],
+    })
+    expect(good.file.createWritable).not.toHaveBeenCalled()
+    expect(folder.getDirectoryHandle).not.toHaveBeenCalledWith(system.name)
+    vi.mocked(blocked.file.getFile).mockResolvedValue(
+      new File(['plain text'], 'blocked.md'),
+    )
+    expect(await service.readVault(snapshot.folderId)).not.toHaveProperty(
+      'readOnly',
+    )
+  })
+
   it('rejects paths outside the vault before calling into the browser filesystem', async () => {
     const folder = mockDirectory('sample')
     const source = createBrowserVaultSource(async () => folder.directory)
@@ -119,11 +173,6 @@ describe('Chromium vault adapter', () => {
     const nested = mockDirectory('nested', [mockFile('ignored.md').file])
     const prompts = mockDirectory('prompts', [briefing.file, nested.directory])
     const folder = mockDirectory('sample', [prompts.directory])
-    folder.getDirectoryHandle
-      .mockResolvedValueOnce(prompts.directory)
-      .mockRejectedValueOnce(
-        new DOMException('Prompt folder absent', 'NotFoundError'),
-      )
     const source = createBrowserVaultSource(async () => folder.directory)
     await source.pickFolder()
     expect(await source.readFiles()).toEqual([])
@@ -131,6 +180,9 @@ describe('Chromium vault adapter', () => {
     expect(await source.readPromptFiles?.()).toEqual([
       { path: 'prompts/briefing.md', content: '프롬프트' },
     ])
+    folder.getDirectoryHandle.mockRejectedValueOnce(
+      new DOMException('Prompt folder absent', 'NotFoundError'),
+    )
     expect(await source.readPromptFiles?.()).toEqual([])
   })
 

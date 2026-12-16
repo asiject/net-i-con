@@ -162,6 +162,7 @@ export function connectVaultIpc(
   })
 
   register(vaultChannels.read, () => openDirectory().readFiles())
+  register(vaultChannels.scan, () => openDirectory().scanCardFiles())
   register(vaultChannels.readPrompts, () => openDirectory().readPromptFiles())
   register(vaultChannels.write, async (path, content, expectedContent) => {
     if (
@@ -183,6 +184,7 @@ export function connectVaultIpc(
       vaultChannels.pick,
       vaultChannels.restore,
       vaultChannels.read,
+      vaultChannels.scan,
       vaultChannels.readPrompts,
       vaultChannels.write,
     ]) {

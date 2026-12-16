@@ -5,6 +5,7 @@ const vault: DesktopVaultBridge = {
   pickFolder: () => ipcRenderer.invoke(vaultChannels.pick),
   restoreFolder: () => ipcRenderer.invoke(vaultChannels.restore),
   readFiles: () => ipcRenderer.invoke(vaultChannels.read),
+  scanCardFiles: () => ipcRenderer.invoke(vaultChannels.scan),
   readPromptFiles: () => ipcRenderer.invoke(vaultChannels.readPrompts),
   writeFile: (path, content, expectedContent) =>
     ipcRenderer.invoke(vaultChannels.write, path, content, expectedContent),

@@ -10,6 +10,7 @@ import {
 } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { normalizeVaultPath } from '../domain/vault-paths'
+import { scanVaultCards } from '../domain/vault-scan'
 import type { VaultFile } from '../shared/vault'
 import { VaultWriteConflict } from '../shared/vault'
 
@@ -132,55 +133,80 @@ export class VaultDirectory {
       throw new VaultAccessError('The selected vault has been replaced.')
   }
 
-  private async readMarkdown(
-    directory: string,
-    prefix: string,
-    recursive: boolean,
-  ): Promise<readonly VaultFile[]> {
-    const files: VaultFile[] = []
-    const readDirectory = async (directory: string, prefix: string) => {
-      await checkEntry(this.path, directory, 'directory')
-      for (const entry of await readdir(directory, { withFileTypes: true })) {
-        const path = prefix + entry.name
-        if (normalizeVaultPath(path) !== path) continue
-        const absolute = join(directory, entry.name)
-        try {
-          if (entry.isDirectory()) {
-            if (recursive && path.toLowerCase() !== 'prompts') {
-              await readDirectory(absolute, `${path}/`)
-            }
-          } else if (entry.isFile() && /\.md$/i.test(path)) {
-            files.push({
-              path,
-              content: await readCheckedFile(this.path, absolute),
-            })
-          }
-        } catch (error) {
-          if (!hasErrorCode(error, 'ENOENT')) throw error
-        }
-      }
-    }
-    await readDirectory(directory, prefix)
-    return files
+  async readFiles(): Promise<readonly VaultFile[]> {
+    return (await this.scanCardFiles()).files
   }
 
-  async readFiles(): Promise<readonly VaultFile[]> {
+  async scanCardFiles() {
     await this.checkRoot()
-    const files = await this.readMarkdown(this.path, '', true)
+    const ifPresent = async <T>(
+      operation: () => Promise<T>,
+    ): Promise<T | null> => {
+      try {
+        return await operation()
+      } catch (error) {
+        if (hasErrorCode(error, 'ENOENT')) return null
+        throw error
+      }
+    }
+    const scan = await scanVaultCards({
+      list: (path) =>
+        ifPresent(async () => {
+          const absolute = join(this.path, path)
+          await checkEntry(this.path, absolute, 'directory')
+          return (await readdir(absolute, { withFileTypes: true })).map(
+            (entry) => ({
+              name: entry.name,
+              kind: entry.isDirectory()
+                ? ('directory' as const)
+                : entry.isFile()
+                  ? ('file' as const)
+                  : ('other' as const),
+            }),
+          )
+        }),
+      read: (path) =>
+        ifPresent(async () => {
+          const absolute = join(this.path, path)
+          await checkEntry(this.path, dirname(absolute), 'directory')
+          return readCheckedFile(this.path, absolute)
+        }),
+    })
     await this.checkRoot()
-    return files
+    return scan
   }
 
   async readPromptFiles(): Promise<readonly VaultFile[]> {
     await this.checkRoot()
-    const files = await this.readMarkdown(
-      join(this.path, 'prompts'),
-      'prompts/',
-      false,
-    ).catch((error: unknown) => {
+    const directory = join(this.path, 'prompts')
+    const entries = await (async () => {
+      await checkEntry(this.path, directory, 'directory')
+      return readdir(directory, { withFileTypes: true })
+    })().catch((error: unknown) => {
       if (hasErrorCode(error, 'ENOENT')) return []
       throw error
     })
+    const files: VaultFile[] = []
+    for (const entry of entries) {
+      const path = `prompts/${entry.name}`
+      if (
+        !entry.isFile() ||
+        normalizeVaultPath(path) !== path ||
+        !/\.md$/i.test(path)
+      )
+        continue
+      try {
+        files.push({
+          path,
+          content: await readCheckedFile(
+            this.path,
+            join(directory, entry.name),
+          ),
+        })
+      } catch (error) {
+        if (!hasErrorCode(error, 'ENOENT')) throw error
+      }
+    }
     await this.checkRoot()
     return files
   }
