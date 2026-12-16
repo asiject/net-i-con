@@ -13,7 +13,7 @@ import {
   type TextField,
 } from './edit-diff'
 import { FieldConflictList, LatestFieldList } from './field-conflict'
-import { kindLabel, splitList } from './format'
+import { kindLabel, readOnlySaveMessage, splitList } from './format'
 import { SaveNotice } from './save-notice'
 import { Button, Field, Panel, inputClass, textAreaClass } from './ui'
 
@@ -137,7 +137,11 @@ export const SelfReview = ({
     Record<string, StoredChoice | undefined>
   >({})
   const [formError, setFormError] = useState<string | null>(null)
-  const { notice, isSaving, run } = useSaveCommand(onReload, onSaved)
+  const { notice, isSaving, run } = useSaveCommand(
+    onReload,
+    onSaved,
+    snapshot.readOnly === true,
+  )
   const latest = createDraft(self)
   const compared = selfFields(base, draft, latest, snapshot)
 
@@ -166,6 +170,10 @@ export const SelfReview = ({
   }
 
   const handleConfirm = () => {
+    if (snapshot.readOnly) {
+      setFormError(readOnlySaveMessage)
+      return
+    }
     for (const [key, label] of sectionFields) {
       if (!safeSectionText(draft[key])) {
         setFormError(`${label} 섹션 안에 ## 제목을 넣을 수 없습니다.`)
@@ -427,10 +435,21 @@ export const SelfReview = ({
             {formError}
           </p>
         ) : (
-          <SaveNotice notice={notice} />
+          <SaveNotice
+            notice={notice}
+            writesDisabled={snapshot.readOnly === true}
+          />
         )}
+        {snapshot.readOnly ? (
+          <p className="text-sm text-stone-700">{readOnlySaveMessage}</p>
+        ) : null}
         <div className="flex gap-2">
-          <Button variant="primary" disabled={isSaving} onClick={handleConfirm}>
+          <Button
+            variant="primary"
+            disabled={isSaving || snapshot.readOnly === true}
+            aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
+            onClick={handleConfirm}
+          >
             {isSaving ? '저장하는 중' : '확인 후 저장'}
           </Button>
           <Button onClick={onCancel}>취소</Button>

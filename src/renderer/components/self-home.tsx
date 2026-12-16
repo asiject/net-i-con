@@ -31,7 +31,13 @@ export const SelfHome = ({
         <p className="mt-2 text-sm leading-6">
           나 카드가 없습니다. 다른 카드를 중심처럼 보여 주지 않습니다.
         </p>
-        <Button className="mt-4" variant="primary" onClick={onReview}>
+        <Button
+          className="mt-4"
+          variant="primary"
+          disabled={snapshot.readOnly === true}
+          aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
+          onClick={onReview}
+        >
           나 카드 초안 검토
         </Button>
       </Panel>
@@ -42,7 +48,12 @@ export const SelfHome = ({
     <Panel>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold">{self.title}</h2>
-        <Button variant="primary" onClick={onReview}>
+        <Button
+          variant="primary"
+          disabled={snapshot.readOnly === true}
+          aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
+          onClick={onReview}
+        >
           나 카드 검토
         </Button>
       </div>

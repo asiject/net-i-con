@@ -133,6 +133,8 @@ const Workspace = ({
           type="button"
           className={active === 'create' ? primaryClass : buttonClass}
           aria-current={active === 'create' ? 'page' : undefined}
+          disabled={snapshot.readOnly === true}
+          aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
           onClick={() => openScreen({ name: 'create' })}
         >
           카드 만들기
@@ -232,7 +234,11 @@ const Workspace = ({
           onOpen={(cardId) => openScreen({ name: 'detail', cardId })}
         />
       ) : null}
-      <DiagnosticsList diagnostics={snapshot.diagnostics} />
+      <DiagnosticsList
+        diagnostics={snapshot.diagnostics}
+        readOnly={snapshot.readOnly === true}
+        unreadablePaths={snapshot.unreadablePaths}
+      />
     </div>
   )
 }

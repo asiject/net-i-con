@@ -105,15 +105,35 @@ export const CardDetail = ({
         </div>
         <div className="flex flex-wrap gap-2">
           {card.kind === 'self' ? (
-            <Button variant="primary" onClick={onReviewSelf}>
+            <Button
+              variant="primary"
+              disabled={snapshot.readOnly === true}
+              aria-describedby={
+                snapshot.readOnly ? 'vault-readonly' : undefined
+              }
+              onClick={onReviewSelf}
+            >
               나 카드 검토
             </Button>
           ) : (
-            <Button variant="primary" onClick={() => onEdit(card.id)}>
+            <Button
+              variant="primary"
+              disabled={snapshot.readOnly === true}
+              aria-describedby={
+                snapshot.readOnly ? 'vault-readonly' : undefined
+              }
+              onClick={() => onEdit(card.id)}
+            >
               고치기
             </Button>
           )}
-          <Button onClick={() => onConnect(card.id)}>연결</Button>
+          <Button
+            disabled={snapshot.readOnly === true}
+            aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
+            onClick={() => onConnect(card.id)}
+          >
+            연결
+          </Button>
           {card.kind === 'person' ? (
             <Button onClick={() => onBriefing(card.id)}>브리핑 보기</Button>
           ) : null}

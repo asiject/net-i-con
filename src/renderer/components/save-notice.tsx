@@ -7,9 +7,11 @@ import { Button } from './ui'
 
 export const SaveNotice = ({
   notice,
+  writesDisabled = false,
   onChoose,
 }: {
   notice: Notice | null
+  writesDisabled?: boolean
   onChoose?: (identity: CardIdentity) => void
 }) => {
   if (!notice) return null
@@ -28,6 +30,7 @@ export const SaveNotice = ({
           {notice.candidates.map((candidate) => (
             <li key={candidate.id}>
               <Button
+                disabled={writesDisabled}
                 onClick={() =>
                   onChoose?.({ kind: 'existing', cardId: candidate.id })
                 }
@@ -42,7 +45,11 @@ export const SaveNotice = ({
             </li>
           ))}
         </ul>
-        <Button variant="primary" onClick={() => onChoose?.({ kind: 'new' })}>
+        <Button
+          variant="primary"
+          disabled={writesDisabled}
+          onClick={() => onChoose?.({ kind: 'new' })}
+        >
           새 카드로 만들기
         </Button>
       </div>
@@ -62,30 +69,52 @@ export const SaveNotice = ({
     )
   }
 
+  const applied =
+    notice.appliedPaths.length > 0 ? (
+      <>
+        <p>
+          이미 반영된 파일입니다. 같은 초안으로 다시 저장하면 남은 변경만 이어
+          갑니다.
+        </p>
+        <ul className="list-disc pl-5">
+          {notice.appliedPaths.map((path) => (
+            <li key={path} className="break-all">
+              {path}
+            </li>
+          ))}
+        </ul>
+      </>
+    ) : null
+
+  if (notice.appliedOnly) {
+    return (
+      <div
+        role="status"
+        className="flex flex-col gap-2 rounded-md border border-stone-300 bg-stone-100 p-3 text-sm"
+      >
+        {applied}
+      </div>
+    )
+  }
+
   return (
     <div
       role="alert"
       className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-950"
     >
-      <p>{failureText(notice.reason)}</p>
-      {notice.reloadFailed ? <p>다시 읽기에 실패했습니다.</p> : null}
-      {notice.appliedPaths.length > 0 ? (
-        <>
-          <p>
-            이미 반영된 파일입니다. 같은 초안으로 다시 저장하면 남은 변경만 이어
-            갑니다.
-          </p>
-          <ul className="list-disc pl-5">
-            {notice.appliedPaths.map((path) => (
-              <li key={path} className="break-all">
-                {path}
-              </li>
-            ))}
-          </ul>
-        </>
+      {notice.readOnly ? (
+        <p>
+          카드 경로를 읽지 못해 저장할 수 없습니다. 표시된 경로의 접근을 복구한
+          뒤 다시 읽으면 저장할 수 있습니다. 입력은 그대로 둡니다.
+        </p>
       ) : (
-        <p>입력은 그대로입니다. 같은 초안으로 다시 저장할 수 있습니다.</p>
+        <p>{failureText(notice.reason)}</p>
       )}
+      {notice.reloadFailed ? <p>다시 읽기에 실패했습니다.</p> : null}
+      {applied ??
+        (notice.readOnly ? null : (
+          <p>입력은 그대로입니다. 같은 초안으로 다시 저장할 수 있습니다.</p>
+        ))}
     </div>
   )
 }

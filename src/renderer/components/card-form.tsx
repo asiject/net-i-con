@@ -12,7 +12,7 @@ import {
 import { connectionBetween } from './connections'
 import { cardTextFields, type StoredChoice } from './edit-diff'
 import { FieldConflictList, LatestFieldList } from './field-conflict'
-import { kindLabel, kindOrder, linkLabel } from './format'
+import { kindLabel, kindOrder, linkLabel, readOnlySaveMessage } from './format'
 import { SaveNotice } from './save-notice'
 import { Button, Field, Panel, inputClass, textAreaClass } from './ui'
 
@@ -102,7 +102,11 @@ export const CardForm = ({
   const [identity, setIdentity] = useState<CardIdentity | undefined>(undefined)
   const [pendingLink, setPendingLink] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
-  const { notice, isSaving, run } = useSaveCommand(onReload, onSaved)
+  const { notice, isSaving, run } = useSaveCommand(
+    onReload,
+    onSaved,
+    snapshot.readOnly === true,
+  )
 
   const liveCard =
     mode.type === 'edit'
@@ -116,6 +120,10 @@ export const CardForm = ({
       : []
 
   const submit = (nextIdentity: CardIdentity | undefined) => {
+    if (snapshot.readOnly) {
+      setFormError(readOnlySaveMessage)
+      return
+    }
     if (mode.type === 'edit') {
       if (!source) return
       if (!latest || liveCard?.kind === 'self') {
@@ -551,13 +559,22 @@ export const CardForm = ({
         ) : (
           <SaveNotice
             notice={notice}
+            writesDisabled={snapshot.readOnly === true}
             onChoose={(next) => {
               submit(next)
             }}
           />
         )}
+        {snapshot.readOnly ? (
+          <p className="text-sm text-stone-700">{readOnlySaveMessage}</p>
+        ) : null}
         <div className="flex gap-2">
-          <Button type="submit" variant="primary" disabled={isSaving}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={isSaving || snapshot.readOnly === true}
+            aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
+          >
             {isSaving ? '저장하는 중' : '저장'}
           </Button>
           <Button onClick={onCancel}>취소</Button>

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import type { VaultSnapshot } from '../vault/contracts'
 import { useSaveCommand } from '../hooks/use-save-command'
 import { connectionBetween, selfLinkType } from './connections'
-import { kindLabel, linkLabel } from './format'
+import { kindLabel, linkLabel, readOnlySaveMessage } from './format'
 import { SaveNotice } from './save-notice'
 import { Button, Field, Panel, inputClass } from './ui'
 
@@ -29,7 +29,11 @@ export const ConnectForm = ({
   const [to, setTo] = useState('')
   const [note, setNote] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
-  const { notice, isSaving, run } = useSaveCommand(onReload, onSaved)
+  const { notice, isSaving, run } = useSaveCommand(
+    onReload,
+    onSaved,
+    snapshot.readOnly === true,
+  )
   const cards = [...snapshot.cards].sort(
     (left, right) =>
       left.title.localeCompare(right.title, 'ko') ||
@@ -45,6 +49,10 @@ export const ConnectForm = ({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setFormError(null)
+    if (snapshot.readOnly) {
+      setFormError(readOnlySaveMessage)
+      return
+    }
     if (!fromCard || !toCard) {
       setFormError('출발 카드와 도착 카드를 선택해 주세요.')
       return
@@ -147,10 +155,21 @@ export const ConnectForm = ({
             {formError}
           </p>
         ) : (
-          <SaveNotice notice={notice} />
+          <SaveNotice
+            notice={notice}
+            writesDisabled={snapshot.readOnly === true}
+          />
         )}
+        {snapshot.readOnly ? (
+          <p className="text-sm text-stone-700">{readOnlySaveMessage}</p>
+        ) : null}
         <div className="flex gap-2">
-          <Button type="submit" variant="primary" disabled={isSaving}>
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={isSaving || snapshot.readOnly === true}
+            aria-describedby={snapshot.readOnly ? 'vault-readonly' : undefined}
+          >
             {isSaving
               ? '저장하는 중'
               : fromCard?.kind === 'self'

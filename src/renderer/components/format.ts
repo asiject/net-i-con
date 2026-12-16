@@ -32,7 +32,11 @@ export const linkLabel: Record<string, string> = {
 
 export const kindOrder = ['person', 'place', 'time', 'event', 'idea'] as const
 
+export const readOnlySaveMessage =
+  '읽기 전용이라 저장할 수 없습니다. 입력은 그대로 둡니다.'
+
 export function diagnosticText(item: CardDiagnostic): string {
+  if (item.readFailure) return `${item.path}: 이 경로를 읽을 수 없습니다.`
   switch (item.code) {
     case 'invalid-card':
       return `${item.path}: 카드 형식이 올바르지 않습니다.`
