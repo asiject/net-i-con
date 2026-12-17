@@ -251,6 +251,11 @@ export const VaultApp = () => {
       <a
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-20 focus:bg-white focus:px-3 focus:py-2"
         href="#vault-main"
+        onClick={(event) => {
+          // 해시가 바뀌면 설치본의 볼트 호출이 거절된다.
+          event.preventDefault()
+          document.getElementById('vault-main')?.focus()
+        }}
       >
         본문으로 이동
       </a>
@@ -292,7 +297,7 @@ export const VaultApp = () => {
           </p>
         ) : null}
       </header>
-      <main id="vault-main" className="mx-auto max-w-6xl px-4 py-6">
+      <main id="vault-main" tabIndex={-1} className="mx-auto max-w-6xl px-4 py-6">
         {session.snapshot && session.folderId ? (
           <Workspace
             key={session.folderId}
